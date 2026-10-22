@@ -1,0 +1,12 @@
+vms:
+  hosts:
+    lidar: 
+      ansible_host: lab-lidar.lan
+    sender: 
+      ansible_host: lab-sender.lan
+    receiver: 
+      ansible_host: lab-receiver.lan
+  vars:
+    ansible_become_pass: salasana
+    ansible_user: aic
+    ansible_python_interpreter: /usr/bin/python3.14

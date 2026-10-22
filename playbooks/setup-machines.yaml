@@ -1,0 +1,52 @@
+- name: Check status of machines
+  hosts: vms
+  tasks:
+    - name: Ping virtual machines
+      ansible.builtin.ping:
+
+- name: Setup lidar
+  hosts: lidar
+  gather_facts: false
+  tasks:
+    - name: Install packages
+      become: yes
+      ansible.builtin.apt:
+        update_cache: yes
+        pkg:
+          - tcpreplay
+          - tcpdump
+          - rsync
+
+    - name: Copy pcaps to host
+      ansible.posix.synchronize:
+        src: ../pcaps
+        dest: /home/aic/
+        recursive: true
+        delete: true
+
+- name: Setup sender and receiver
+  hosts: sender,receiver
+  gather_facts: false
+  tasks:
+    - name: Install packages
+      become: yes
+      ansible.builtin.apt:
+        update_cache: yes
+        pkg:
+          - git
+          - iperf3
+          - libgstreamer1.0-dev
+          - libgstreamer-plugins-base1.0-dev
+          - libgstreamer-plugins-bad1.0-dev
+          - gstreamer1.0-plugins-base
+          - gstreamer1.0-plugins-good
+          - gstreamer1.0-plugins-bad
+          - gstreamer1.0-plugins-ugly
+          - gstreamer1.0-libav
+          - gstreamer1.0-tools
+          - gstreamer1.0-x
+          - gstreamer1.0-alsa
+          - gstreamer1.0-gl
+          - gstreamer1.0-gtk3
+          - gstreamer1.0-qt5
+          - gstreamer1.0-pulseaudio

@@ -1,8 +1,9 @@
-import dpkt
+import argparse
 import csv
+import sys
+from pathlib import Path
 
-PCAP_FILE = "../collection/capture_poor.pcap"
-CSV_FILE = "poor-analysis.csv"
+import dpkt
 
 LIDAR_UDP_PORT = 2368
 
@@ -13,6 +14,24 @@ MEASUREMENT_SIZE = 3
 PREHEADER_SIZE = 6
 HEADER_SIZE = 6
 BLOCK_HEADER_SIZE = 2
+
+FIELDNAMES = [
+    "packet_index",
+    "sequence_number",
+    "timestamp",
+    "elapsed_seconds",
+    "payload_bytes",
+    "packet_status",
+    "valid_points",
+    "invalid_points",
+    "total_measurements",
+    "block_0_azimuth_deg",
+    "block_0_valid_points",
+    "block_0_invalid_points",
+    "block_1_azimuth_deg",
+    "block_1_valid_points",
+    "block_1_invalid_points",
+]
 
 
 def parse_ot128_packet(payload):
@@ -94,115 +113,179 @@ def parse_ot128_packet(payload):
     }
 
 
-fieldnames = [
-    "packet_index",
-    "sequence_number",
-    "timestamp",
-    "elapsed_seconds",
-    "payload_bytes",
-    "packet_status",
-    "valid_points",
-    "invalid_points",
-    "total_measurements",
-    "block_0_azimuth_deg",
-    "block_0_valid_points",
-    "block_0_invalid_points",
-    "block_1_azimuth_deg",
-    "block_1_valid_points",
-    "block_1_invalid_points",
-]
+def open_capture_reader(pcap_file, path):
+    """Return a dpkt reader appropriate for the file's extension."""
+    if path.suffix.lower() == ".pcapng":
+        return dpkt.pcapng.Reader(pcap_file)
+    return dpkt.pcap.Reader(pcap_file)
 
-first_timestamp = None
-packet_index = 0
-total_udp_packets = 0
-parsed_packets = 0
-skipped_packets = 0
 
-with open(PCAP_FILE, "rb") as pcap_file, open(
-    CSV_FILE, "w", newline="", encoding="utf-8"
-) as csv_file:
+def process_pcap(pcap_path, csv_path):
+    """Process one capture file and write its analysis CSV.
 
-    pcap = dpkt.pcap.Reader(pcap_file)
-    writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
-    writer.writeheader()
+    Returns (total_udp_packets, parsed_packets, skipped_packets).
+    """
+    first_timestamp = None
+    packet_index = 0
+    total_udp_packets = 0
+    parsed_packets = 0
+    skipped_packets = 0
 
-    for timestamp, buf in pcap:
+    with open(pcap_path, "rb") as pcap_file, open(
+        csv_path, "w", newline="", encoding="utf-8"
+    ) as csv_file:
+
+        pcap = open_capture_reader(pcap_file, pcap_path)
+        writer = csv.DictWriter(csv_file, fieldnames=FIELDNAMES)
+        writer.writeheader()
+
+        for timestamp, buf in pcap:
+            try:
+                eth = dpkt.ethernet.Ethernet(buf)
+                ip = eth.data
+
+                if not isinstance(ip, dpkt.ip.IP):
+                    continue
+
+                if not isinstance(ip.data, dpkt.udp.UDP):
+                    continue
+
+                udp = ip.data
+
+                if udp.dport != LIDAR_UDP_PORT:
+                    continue
+
+                total_udp_packets += 1
+                packet_index += 1
+
+                payload = udp.data
+
+                if first_timestamp is None:
+                    first_timestamp = timestamp
+
+                elapsed = timestamp - first_timestamp
+
+                result = parse_ot128_packet(payload)
+
+                row = {
+                    "packet_index": packet_index,
+                    "sequence_number": 0,
+                    "timestamp": f"{timestamp:.9f}",
+                    "elapsed_seconds": f"{elapsed:.9f}",
+                    "payload_bytes": len(payload),
+                    "packet_status": "parsed" if result else "unrecognized",
+                    "valid_points": 0,
+                    "invalid_points": 0,
+                    "total_measurements": 0,
+                    "block_0_azimuth_deg": "",
+                    "block_0_valid_points": "",
+                    "block_0_invalid_points": "",
+                    "block_1_azimuth_deg": "",
+                    "block_1_valid_points": "",
+                    "block_1_invalid_points": "",
+                }
+
+                if result is not None:
+                    parsed_packets += 1
+
+                    row.update(
+                        {
+                            "sequence_number": result["sequence_number"],
+                            "valid_points": result["valid_points"],
+                            "invalid_points": result["invalid_points"],
+                            "total_measurements": (
+                                result["valid_points"] + result["invalid_points"]
+                            ),
+                        }
+                    )
+
+                    for block in result["blocks"]:
+                        i = block["block"]
+
+                        row[f"block_{i}_azimuth_deg"] = f'{block["azimuth_deg"]:.2f}'
+                        row[f"block_{i}_valid_points"] = block["valid_points"]
+                        row[f"block_{i}_invalid_points"] = block["invalid_points"]
+
+                else:
+                    skipped_packets += 1
+
+                writer.writerow(row)
+
+            except (dpkt.UnpackError, ValueError, IndexError):
+                continue
+
+    return total_udp_packets, parsed_packets, skipped_packets
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Analyze OT128 LiDAR packets in every pcap file in a folder."
+    )
+    parser.add_argument(
+        "input_dir",
+        type=Path,
+        help="Folder containing .pcap / .pcapng files",
+    )
+    parser.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Folder for the CSV files (default: same as input folder)",
+    )
+    parser.add_argument(
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Also search subfolders for capture files",
+    )
+    args = parser.parse_args()
+
+    input_dir = args.input_dir
+    if not input_dir.is_dir():
+        sys.exit(f"Error: {input_dir} is not a folder")
+
+    output_dir = args.output_dir or input_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    pattern_prefix = "**/" if args.recursive else ""
+    pcap_files = sorted(
+        p
+        for ext in ("pcap", "pcapng")
+        for p in input_dir.glob(f"{pattern_prefix}*.{ext}")
+        if p.is_file()
+    )
+
+    if not pcap_files:
+        sys.exit(f"No .pcap or .pcapng files found in {input_dir}")
+
+    grand_total = grand_parsed = grand_skipped = 0
+
+    for pcap_path in pcap_files:
+        csv_path = output_dir / f"{pcap_path.stem}-analysis.csv"
+
         try:
-            eth = dpkt.ethernet.Ethernet(buf)
-            ip = eth.data
-
-            if not isinstance(ip, dpkt.ip.IP):
-                continue
-
-            if not isinstance(ip.data, dpkt.udp.UDP):
-                continue
-
-            udp = ip.data
-
-            if udp.dport != LIDAR_UDP_PORT:
-                continue
-
-            total_udp_packets += 1
-            packet_index += 1
-
-            payload = udp.data
-
-            if first_timestamp is None:
-                first_timestamp = timestamp
-
-            elapsed = timestamp - first_timestamp
-
-            result = parse_ot128_packet(payload)
-
-            row = {
-                "packet_index": packet_index,
-                "sequence_number": 0,
-                "timestamp": f"{timestamp:.9f}",
-                "elapsed_seconds": f"{elapsed:.9f}",
-                "payload_bytes": len(payload),
-                "packet_status": "parsed" if result else "unrecognized",
-                "valid_points": 0,
-                "invalid_points": 0,
-                "total_measurements": 0,
-                "block_0_azimuth_deg": "",
-                "block_0_valid_points": "",
-                "block_0_invalid_points": "",
-                "block_1_azimuth_deg": "",
-                "block_1_valid_points": "",
-                "block_1_invalid_points": "",
-            }
-
-            if result is not None:
-                parsed_packets += 1
-
-                row.update(
-                    {
-                        "sequence_number": result["sequence_number"],
-                        "valid_points": result["valid_points"],
-                        "invalid_points": result["invalid_points"],
-                        "total_measurements": (
-                            result["valid_points"] + result["invalid_points"]
-                        ),
-                    }
-                )
-
-                for block in result["blocks"]:
-                    i = block["block"]
-
-                    row[f"block_{i}_azimuth_deg"] = f'{block["azimuth_deg"]:.2f}'
-                    row[f"block_{i}_valid_points"] = block["valid_points"]
-                    row[f"block_{i}_invalid_points"] = block["invalid_points"]
-
-            else:
-                skipped_packets += 1
-
-            writer.writerow(row)
-
-        except (dpkt.UnpackError, ValueError, IndexError):
+            total, parsed, skipped = process_pcap(pcap_path, csv_path)
+        except (OSError, dpkt.UnpackError, ValueError) as exc:
+            print(f"[FAILED] {pcap_path}: {exc}", file=sys.stderr)
             continue
 
-print(f"PCAP: {PCAP_FILE}")
-print(f"CSV: {CSV_FILE}")
-print(f"LiDAR UDP packets: {total_udp_packets:,}")
-print(f"Parsed packets: {parsed_packets:,}")
-print(f"Unrecognized packets: {skipped_packets:,}")
+        grand_total += total
+        grand_parsed += parsed
+        grand_skipped += skipped
+
+        print(f"PCAP: {pcap_path}")
+        print(f"CSV: {csv_path}")
+        print(f"LiDAR UDP packets: {total:,}")
+        print(f"Parsed packets: {parsed:,}")
+        print(f"Unrecognized packets: {skipped:,}")
+        print()
+
+    print(f"Processed {len(pcap_files)} file(s)")
+    print(f"Total LiDAR UDP packets: {grand_total:,}")
+    print(f"Total parsed packets: {grand_parsed:,}")
+    print(f"Total unrecognized packets: {grand_skipped:,}")
+
+
+if __name__ == "__main__":
+    main()

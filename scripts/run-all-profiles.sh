@@ -56,20 +56,21 @@ for entry in "${PROFILES[@]}"; do
   # Log what is actually active, for the record
   remote "tc -s qdisc show dev $DEV"
 
-  for protocol in "default" "rtp" "srt"
+  for run in {1..5}
   do
     echo "--- $name: protocol == $protocol ---"
 
-    export PROFILE_NAME="$name" RUN_PROTOCOL="$protocol"
+    export PROFILE_NAME="$name" RUN="$run"
 
-    "$EXPERIMENT" "$protocol" || echo "!!! Run $protocol of $name exited with an error" >&2
+    "$EXPERIMENT" "default" || echo "!!! Run $run of $name exited with an error" >&2
 
-    "$COPY_SCRIPT" "${PROFILE_NAME}-${RUN_PROTOCOL}-"
+    "$COPY_SCRIPT" "${PROFILE_NAME}-${RUN}-"
+
+    # Save qdisc stats after the profile's runs (drops, backlog, etc.)
+    remote "tc -s qdisc show dev $DEV" > "qdisc-stats-${name}-${run}.txt"
   done
 
 
-  # Save qdisc stats after the profile's runs (drops, backlog, etc.)
-  remote "tc -s qdisc show dev $DEV" > "qdisc-stats-${name}.txt"
 
 done
 

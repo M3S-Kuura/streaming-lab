@@ -50,3 +50,10 @@
           - gstreamer1.0-gtk3
           - gstreamer1.0-qt5
           - gstreamer1.0-pulseaudio
+
+    - name: Check git updates
+      ansible.builtin.git:
+        repo: "http://gitea.server.aic/jereson2000/lidar-streaming.git"
+        dest: /home/aic/lidar-streaming
+        clone: yes
+        update: yes

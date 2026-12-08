@@ -11,12 +11,12 @@ COPY_SCRIPT="./copy-data.sh"
 
 # name | tbf rate | burst | latency | delay | jitter | loss
 PROFILES=(
-  "fast-lan        1gbit    256kbit 100ms  1ms    0.2ms  0%"
-  "wifi            100mbit  64kbit  300ms  5ms    3ms    0.2%"
+#  "lan        1gbit    256kbit 100ms  1ms    0.2ms  0%"
+#  "wifi            100mbit  64kbit  300ms  5ms    3ms    0.2%"
   "4g              30mbit   32kbit  500ms  40ms   15ms   0.5%"
-  "5g              200mbit  128kbit 300ms  15ms   5ms    0.1%"
-  "moving-cellular 20mbit   32kbit  500ms  60ms   25ms   1%"
-  "poor-mobile     5mbit    16kbit  800ms  120ms  40ms   3%"
+#  "5g              200mbit  128kbit 300ms  15ms   5ms    0.1%"
+#  "moving-cellular 20mbit   32kbit  500ms  60ms   25ms   1%"
+#  "poor-mobile     5mbit    16kbit  800ms  120ms  40ms   3%"
 )
 
 PROTOCOLS=("default", "")
@@ -48,29 +48,37 @@ for entry in "${PROFILES[@]}"; do
   echo " Profile: $name"
   echo "=================================================="
 
-  if ! apply_profile "$rate" "$burst" "$latency" "$delay" "$jitter" "$loss"; then
-    echo "!!! Failed to apply profile $name, skipping" >&2
-    continue
-  fi
-
   # Log what is actually active, for the record
   remote "tc -s qdisc show dev $DEV"
 
-  for run in {1..5}
+  for protocol in "udp" "rtp" "srt"
   do
-    echo "--- $name: protocol == $protocol ---"
+      echo "--- $name: protocol == $protocol ---"
 
-    export PROFILE_NAME="$name" RUN="$run"
+      # Reset qdisc to ensure a clean state for this protocol
+      reset_qdisc
 
-    "$EXPERIMENT" "default" || echo "!!! Run $run of $name exited with an error" >&2
+      if ! apply_profile "$rate" "$burst" "$latency" "$delay" "$jitter" "$loss"; then
+          echo "!!! Failed to apply profile $name for $protocol" >&2
+          continue
+      fi
 
-    "$COPY_SCRIPT" "${PROFILE_NAME}-${RUN}-"
+      # Log the freshly applied qdisc
+      remote "tc -s qdisc show dev $DEV"
 
-    # Save qdisc stats after the profile's runs (drops, backlog, etc.)
-    remote "tc -s qdisc show dev $DEV" > "qdisc-stats-${name}-${run}.txt"
+      export PROFILE_NAME="$name" PROTOCOL="$protocol"
+
+      run_latency=$(( ${latency%ms} * 2 ))
+
+      "$EXPERIMENT" "$PROTOCOL" "$run_latency" || \
+          echo "!!! Run $protocol of $name exited with an error" >&2
+
+      "$COPY_SCRIPT" "${PROFILE_NAME}-${PROTOCOL}-"
+
+      # Save stats for this protocol only
+      remote "tc -s qdisc show dev $DEV" \
+          > "qdisc-stats-${name}-${protocol}.txt"
   done
-
-
 
 done
 

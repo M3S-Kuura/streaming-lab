@@ -6,15 +6,15 @@ if [ $# -lt 1 ]; then
 fi
 
 protocol="$1"
+srt_latency="$2"
 
-ssh -o ConnectTimeout=10 aic@lab-sender bash -s -- "$protocol" <<'EOF'
+ssh -o ConnectTimeout=10 aic@lab-sender bash -s -- "$protocol" "$srt_latency" <<'EOF'
     protocol=$1
+    srt_latency=$2
 
-    cd /home/aic/toyota-streaming/gstreamer || exit 1
+    cd /home/aic/lidar-streaming || exit 1
 
-    source .venv/bin/activate
-
-    nohup python3 src/sender.py -b -p "$protocol" -a 192.168.69.3 hesai \
+    nohup python3 src/sender.py -b -p "$protocol" --srt-latency "$srt_latency" -a 192.168.69.3 \
         > /tmp/sender.log 2>&1 < /dev/null &
 
     echo "Started sender protocol=$protocol with PID $!"

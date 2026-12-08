@@ -17,7 +17,7 @@ ssh -o ConnectTimeout=10 aic@lab-lidar bash -s -- "$PCAP" <<'EOF'
         exit 1
     fi
 
-    nohup tcpreplay -i ens19 "$PCAP" \
+    nohup tcpreplay --duration=30 -i ens19 "$PCAP" \
         > /tmp/tcpreplay.log 2>&1 < /dev/null &
 
     echo "Started tcpreplay with PID $!"

@@ -7,3 +7,18 @@
  2. Start the lab run which will collect all the necessary metrics.
  3. Collect everything and reset.
  4. Repeat
+
+## Remember
+1. Create .env
+```
+ANSIBLE_BECOME_PASS=<vaihda-tämä>
+```
+I used the same password for all virtual machines if you need more security change the source code.
+
+2. 
+```bash
+set -a && source .env && set +a
+ansible-playbook playbook.yml -i inventory.yml
+```
+
+3. Use scripts

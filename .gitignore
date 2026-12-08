@@ -1,1 +1,3 @@
 pcaps
+*.env
+notes.md
